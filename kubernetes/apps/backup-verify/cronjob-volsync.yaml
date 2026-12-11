@@ -104,7 +104,7 @@ spec:
             # them. Credentials land on a memory-backed emptyDir that never
             # touches a disk and dies with the pod.
             - name: fetch-credentials
-              image: docker.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+              image: docker.io/alpine/k8s:1.36.7@sha256:43858221294d9744b8782bd5f7b11da782e9f635d3a7e07738800f8482a5a757
               command: ["/bin/sh", "-c"]
               args:
                 - |
