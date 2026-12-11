@@ -91,9 +91,9 @@ spec:
       clusterSbomCacheEnabled: false
 
       # Vulnerabilities only. Every other scanner is switched off:
-      #   config-audit / RBAC / compliance  overlap with what Falco and the PSA
-      #                                     baseline already police, and would
-      #                                     add hundreds of reports nobody reads.
+      #   config-audit / RBAC / compliance  overlap with what the PSA baseline
+      #                                     already polices, and would add
+      #                                     hundreds of reports nobody reads.
       #   infra-assessment                  needs the node-collector, which needs
       #                                     hostPath, which baseline PSA rejects.
       #   exposed-secret                    copies matched secret snippets INTO
