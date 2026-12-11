@@ -9,5 +9,5 @@ resources:
   - helmrelease.yaml
 # Nothing else here creates trivy-operator CRs, so this can live in the main
 # `infrastructure` Kustomization. If that ever changes (a ClusterComplianceReport,
-# say), those CRs go in a separate Flux Kustomization; see falco/kustomization.yaml
-# for the CRD-ordering reason.
+# say), those CRs go in a separate Flux Kustomization; see the tailscale-connector
+# Flux Kustomization for the CRD-ordering reason.

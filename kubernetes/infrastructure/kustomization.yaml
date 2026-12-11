@@ -15,8 +15,6 @@ resources:
   - controllers/tailscale-operator
   - controllers/external-dns
   - controllers/coredns-autoscaler
-  - controllers/falco
-  - controllers/falco-k8saudit
   - controllers/rollout-guard
   - controllers/trivy-operator
   - controllers/cve-tracker

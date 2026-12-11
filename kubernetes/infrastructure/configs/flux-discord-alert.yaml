@@ -45,7 +45,6 @@ spec:
     - {kind: HelmRelease, name: "*", namespace: cnpg-system}
     - {kind: HelmRelease, name: "*", namespace: crowdsec}
     - {kind: HelmRelease, name: "*", namespace: external-dns}
-    - {kind: HelmRelease, name: "*", namespace: falco}
     - {kind: HelmRelease, name: "*", namespace: kube-system}
     - {kind: HelmRelease, name: "*", namespace: longhorn-system}
     - {kind: HelmRelease, name: "*", namespace: mariadb-system}
