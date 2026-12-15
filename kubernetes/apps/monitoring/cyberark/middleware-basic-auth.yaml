@@ -1,0 +1,22 @@
+---
+# Basic-auth gate for the CyberArk push endpoints (Loki + Prometheus remote_write).
+# Loki runs auth_enabled:false and Prometheus has no auth of its own, so the only
+# thing standing between the WAN-reachable Traefik router and a write to either store
+# is the middleware chain on the Ingress: `internal-only` (RFC1918 source allowlist,
+# which already covers the component servers) AND this basic-auth check.
+#
+# Referenced from the Ingresses as `monitoring-cyberark-push-auth@kubernetescrd`
+# (cross-namespace refs are already enabled — grafana-ingress.yaml uses
+# `traefik-internal-only@kubernetescrd` the same way).
+#
+# The `secret` is a standard htpasswd secret with a `users` key, created out-of-band
+# as push-auth.sops.yaml (see this directory's README.md) — NOT committed in plaintext.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: cyberark-push-auth
+  namespace: monitoring
+spec:
+  basicAuth:
+    secret: cyberark-push-auth
+    removeHeader: true  # don't forward the Authorization header on to Loki/Prometheus

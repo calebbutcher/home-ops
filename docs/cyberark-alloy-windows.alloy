@@ -1,0 +1,169 @@
+// =============================================================================
+// Grafana Alloy config for CyberArk Windows component servers (PVWA / PSM / CPM)
+// =============================================================================
+// Installed as a Windows service (MSI). This is a TEMPLATE applied out-of-band
+// (Ansible win_* / manual) — these boxes are external to the k3s cluster and are
+// NOT Flux-managed. Do not install anything on the Digital Vault itself; it forwards
+// via native syslog (see cyberark-deploy.md).
+//
+// Per-host substitutions (Ansible template vars or hand-edit):
+//   __HOST__   the server's name, used as the `host` label (e.g. "pvwa01").
+// Credentials are read from the Windows SERVICE ENVIRONMENT, never written here:
+//   LOKI_PUSH_USER / LOKI_PUSH_PASS   (basic auth for both push endpoints)
+// Set them on the Alloy service, e.g. with:
+//   [Environment]::SetEnvironmentVariable("LOKI_PUSH_USER","cyberark-push","Machine")
+//   [Environment]::SetEnvironmentVariable("LOKI_PUSH_PASS","<pass>","Machine")
+// then restart the Alloy service.
+//
+// All three component file blocks are present; on the wrong role their globs simply
+// match no files (harmless), so the same template can ship to every host.
+
+// -----------------------------------------------------------------------------
+// LOGS
+// -----------------------------------------------------------------------------
+
+// ---- CPM: Central Policy Manager ----
+local.file_match "cpm" {
+  path_targets = [
+    { __path__ = "C:/Program Files (x86)/CyberArk/Password Manager/Logs/*.log", component = "cpm", logfile = "pm" },
+  ]
+}
+loki.source.file "cpm" {
+  targets    = local.file_match.cpm.targets
+  forward_to = [loki.process.cyberark_app.receiver]
+}
+
+// ---- PSM: Privileged Session Manager ----
+local.file_match "psm" {
+  path_targets = [
+    { __path__ = "C:/Program Files (x86)/CyberArk/PSM/Logs/*.log", component = "psm", logfile = "psm" },
+    { __path__ = "C:/Program Files (x86)/CyberArk/PSM/Logs/Components/*.log", component = "psm", logfile = "psm-component" },
+  ]
+}
+loki.source.file "psm" {
+  targets    = local.file_match.psm.targets
+  forward_to = [loki.process.cyberark_app.receiver]
+}
+
+// ---- PVWA: Password Vault Web Access (app logs + IIS) ----
+local.file_match "pvwa" {
+  path_targets = [
+    { __path__ = "C:/Program Files (x86)/CyberArk/Password Vault Web Access/Services/Logs/*.log", component = "pvwa", logfile = "pvwa" },
+  ]
+}
+loki.source.file "pvwa" {
+  targets    = local.file_match.pvwa.targets
+  forward_to = [loki.process.cyberark_app.receiver]
+}
+// IIS access logs (W3C). Separate process so the CyberArk app multiline rule
+// doesn't fight the single-line IIS format.
+local.file_match "iis" {
+  path_targets = [
+    { __path__ = "C:/inetpub/logs/LogFiles/W3SVC*/*.log", component = "pvwa", logfile = "iis" },
+  ]
+}
+loki.source.file "iis" {
+  targets    = local.file_match.iis.targets
+  forward_to = [loki.write.default.receiver]
+}
+
+// Shared processing for CyberArk app logs: join multi-line entries (stack traces),
+// promote the bounded labels, and extract the common ECS-style fields into STRUCTURED
+// METADATA (never labels — same discipline as the in-cluster pipelines).
+loki.process "cyberark_app" {
+  // Most CyberArk logs start each record with a timestamp like "dd/MM/yyyy HH:mm:ss"
+  // or ISO; a line NOT starting that way is a continuation. Confirm against a real
+  // file and adjust the anchor regex.
+  stage.multiline {
+    firstline     = "^\\d{1,4}[-/]\\d{1,2}[-/]\\d{1,4}[ T]\\d{2}:\\d{2}:\\d{2}"
+    max_wait_time = "3s"
+  }
+  stage.static_labels {
+    values = { job = "cyberark", host = "__HOST__" }
+  }
+  // component + logfile arrive as target metadata from local.file_match; keep them.
+  stage.labels {
+    values = { component = "", logfile = "" }
+  }
+  // Best-effort field extraction (adjust to the real formats during the baseline).
+  stage.regex { expression = "(?i)(?P<event_outcome>error|fatal|exception|warn|fail(?:ed|ure)?)" }
+  stage.structured_metadata {
+    values = { event_outcome = "" }
+  }
+  forward_to = [loki.write.default.receiver]
+}
+
+// ---- Windows Event Log ----
+// System + Application for platform health; Security (esp. on PSM / RDS) for audit.
+loki.source.windowsevent "system" {
+  eventlog_name          = "System"
+  use_incoming_timestamp = true
+  labels                 = { job = "winevent", component = "__COMPONENT__", host = "__HOST__", channel = "System" }
+  forward_to             = [loki.process.winevent.receiver]
+}
+loki.source.windowsevent "application" {
+  eventlog_name          = "Application"
+  use_incoming_timestamp = true
+  labels                 = { job = "winevent", component = "__COMPONENT__", host = "__HOST__", channel = "Application" }
+  forward_to             = [loki.process.winevent.receiver]
+}
+loki.source.windowsevent "security" {
+  eventlog_name          = "Security"
+  use_incoming_timestamp = true
+  labels                 = { job = "winevent", component = "__COMPONENT__", host = "__HOST__", channel = "Security" }
+  forward_to             = [loki.process.winevent_security.receiver]
+}
+
+// Normalize event fields → structured metadata. windowsevent emits a JSON line with
+// an `event_data` map; pull the useful identity fields out of it.
+loki.process "winevent" {
+  stage.json { expressions = { user_name = "event_data.TargetUserName", source_ip = "event_data.IpAddress", computer = "computer" } }
+  stage.structured_metadata { values = { user_name = "", source_ip = "", host_name = "computer" } }
+  forward_to = [loki.write.default.receiver]
+}
+
+// Security channel can flood (logon storms). Same identity extraction, plus a hard
+// rate cap that DROPS the excess so it can't blow Loki's tenant ingestion budget
+// (mirrors the technitium_limit guard in the in-cluster alloy-syslog config).
+loki.process "winevent_security" {
+  stage.json { expressions = { user_name = "event_data.TargetUserName", source_ip = "event_data.IpAddress", computer = "computer" } }
+  stage.structured_metadata { values = { user_name = "", source_ip = "", host_name = "computer" } }
+  stage.limit { rate = 200, burst = 2000, drop = true }
+  forward_to = [loki.write.default.receiver]
+}
+
+// ---- Loki write (shared) ----
+loki.write "default" {
+  endpoint {
+    url = "https://loki-push.int.nerdbox.dev/loki/api/v1/push"
+    basic_auth {
+      username = sys.env("LOKI_PUSH_USER")
+      password = sys.env("LOKI_PUSH_PASS")
+    }
+  }
+}
+
+// -----------------------------------------------------------------------------
+// METRICS (platform health) → Prometheus remote_write
+// -----------------------------------------------------------------------------
+prometheus.exporter.windows "default" {
+  enabled_collectors = ["cpu", "cs", "logical_disk", "memory", "net", "os", "service", "system", "iis", "terminal_services"]
+}
+
+prometheus.scrape "windows" {
+  targets         = prometheus.exporter.windows.default.targets
+  forward_to      = [prometheus.remote_write.default.receiver]
+  scrape_interval = "30s"
+  job_name        = "cyberark-windows"
+}
+
+prometheus.remote_write "default" {
+  endpoint {
+    url = "https://prom-push.int.nerdbox.dev/api/v1/write"
+    basic_auth {
+      username = sys.env("LOKI_PUSH_USER")
+      password = sys.env("LOKI_PUSH_PASS")
+    }
+  }
+  external_labels = { instance = "__HOST__", component = "__COMPONENT__" }
+}

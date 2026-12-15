@@ -1,0 +1,33 @@
+---
+# Write-only Prometheus remote_write endpoint for the CyberArk Windows component
+# servers' host/service metrics (Alloy's built-in windows exporter). Requires
+# enableRemoteWriteReceiver on the Prometheus (set in
+# kube-prometheus-stack/helmrelease.yaml). Same lockdown as the Loki push Ingress:
+# only `/api/v1/write` is routed, behind internal-only + basic-auth.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cyberark-prom-push
+  namespace: monitoring
+  annotations:
+    external-dns.kubernetes.io/target: ingress.int.nerdbox.dev
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.middlewares: traefik-internal-only@kubernetescrd,monitoring-cyberark-push-auth@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - prom-push.int.nerdbox.dev
+      secretName: cyberark-prom-push-tls
+  rules:
+    - host: prom-push.int.nerdbox.dev
+      http:
+        paths:
+          - path: /api/v1/write
+            pathType: Prefix
+            backend:
+              service:
+                name: kube-prometheus-stack-prometheus
+                port:
+                  number: 9090

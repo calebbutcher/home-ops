@@ -1,0 +1,121 @@
+---
+# "CyberArk / Platform Health" — starter dashboard for the baseline period. Mixes
+# Prometheus (Windows host/service metrics pushed via remote_write by Alloy on the
+# component servers) with Loki (per-component error-log rate). Auto-imported by the
+# Grafana sidecar via the grafana_dashboard label.
+#
+# Metric names assume Alloy's prometheus.exporter.windows defaults
+# (windows_* with a `job="cyberark-windows"` label set on remote_write — see the
+# Windows Alloy config). Adjust selectors to match the labels you actually send.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cyberark-health-dashboard
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+data:
+  cyberark-health.json: |
+    {
+      "annotations": { "list": [] },
+      "editable": true,
+      "graphTooltip": 1,
+      "schemaVersion": 39,
+      "version": 1,
+      "uid": "cyberark-health",
+      "title": "CyberArk / Platform Health",
+      "tags": ["cyberark", "health"],
+      "time": { "from": "now-6h", "to": "now" },
+      "refresh": "1m",
+      "templating": {
+        "list": [
+          {
+            "name": "prometheus",
+            "label": "Prometheus",
+            "type": "datasource",
+            "query": "prometheus",
+            "current": { "selected": false, "text": "Prometheus", "value": "prometheus" },
+            "hide": 0
+          },
+          {
+            "name": "loki",
+            "label": "Loki",
+            "type": "datasource",
+            "query": "loki",
+            "current": { "selected": false, "text": "Loki", "value": "loki" },
+            "hide": 0
+          }
+        ]
+      },
+      "panels": [
+        {
+          "title": "CyberArk services running",
+          "type": "stat",
+          "datasource": { "type": "prometheus", "uid": "${prometheus}" },
+          "gridPos": { "h": 6, "w": 8, "x": 0, "y": 0 },
+          "fieldConfig": { "defaults": { "mappings": [ { "type": "value", "options": { "1": { "text": "Running", "color": "green" }, "0": { "text": "STOPPED", "color": "red" } } } ] } },
+          "targets": [
+            { "refId": "A", "expr": "windows_service_state{name=~\".*(CyberArk|PrivateArk|Cyber-Ark|PasswordManager|PSM).*\", state=\"running\"}", "legendFormat": "{{instance}} {{name}}" }
+          ]
+        },
+        {
+          "title": "Component servers up",
+          "type": "stat",
+          "datasource": { "type": "prometheus", "uid": "${prometheus}" },
+          "gridPos": { "h": 6, "w": 8, "x": 8, "y": 0 },
+          "fieldConfig": { "defaults": { "mappings": [ { "type": "value", "options": { "1": { "text": "Up", "color": "green" }, "0": { "text": "DOWN", "color": "red" } } } ] } },
+          "targets": [
+            { "refId": "A", "expr": "up{job=\"cyberark-windows\"}", "legendFormat": "{{instance}}" }
+          ]
+        },
+        {
+          "title": "Error-log rate by component (5m)",
+          "type": "timeseries",
+          "datasource": { "type": "loki", "uid": "${loki}" },
+          "gridPos": { "h": 6, "w": 8, "x": 16, "y": 0 },
+          "targets": [
+            { "refId": "A", "expr": "sum by (component) (rate({job=\"cyberark\"} |~ \"(?i)error|fatal|exception\" [5m]))", "legendFormat": "{{component}}" }
+          ]
+        },
+        {
+          "title": "CPU busy %",
+          "type": "timeseries",
+          "datasource": { "type": "prometheus", "uid": "${prometheus}" },
+          "gridPos": { "h": 7, "w": 8, "x": 0, "y": 6 },
+          "fieldConfig": { "defaults": { "unit": "percent", "max": 100 } },
+          "targets": [
+            { "refId": "A", "expr": "100 - (avg by (instance) (rate(windows_cpu_time_total{mode=\"idle\", job=\"cyberark-windows\"}[5m])) * 100)", "legendFormat": "{{instance}}" }
+          ]
+        },
+        {
+          "title": "Memory used %",
+          "type": "timeseries",
+          "datasource": { "type": "prometheus", "uid": "${prometheus}" },
+          "gridPos": { "h": 7, "w": 8, "x": 8, "y": 6 },
+          "fieldConfig": { "defaults": { "unit": "percent", "max": 100 } },
+          "targets": [
+            { "refId": "A", "expr": "(1 - (windows_memory_available_bytes{job=\"cyberark-windows\"} / windows_cs_physical_memory_bytes{job=\"cyberark-windows\"})) * 100", "legendFormat": "{{instance}}" }
+          ]
+        },
+        {
+          "title": "Disk free %",
+          "type": "timeseries",
+          "datasource": { "type": "prometheus", "uid": "${prometheus}" },
+          "gridPos": { "h": 7, "w": 8, "x": 16, "y": 6 },
+          "fieldConfig": { "defaults": { "unit": "percent", "max": 100 } },
+          "targets": [
+            { "refId": "A", "expr": "windows_logical_disk_free_bytes{job=\"cyberark-windows\"} / windows_logical_disk_size_bytes{job=\"cyberark-windows\"} * 100", "legendFormat": "{{instance}} {{volume}}" }
+          ]
+        },
+        {
+          "title": "Component application logs",
+          "type": "logs",
+          "datasource": { "type": "loki", "uid": "${loki}" },
+          "gridPos": { "h": 11, "w": 24, "x": 0, "y": 13 },
+          "options": { "showTime": true, "wrapLogMessage": true, "enableLogDetails": true },
+          "targets": [
+            { "refId": "A", "expr": "{job=\"cyberark\"} |~ \"(?i)error|fatal|warn|exception\"" }
+          ]
+        }
+      ]
+    }

@@ -1,0 +1,104 @@
+---
+# "CyberArk / Audit" — starter dashboard for the baseline-learning period. Reads the
+# Vault CEF feed ({app="cyberark"}) and the component Windows events ({job="winevent"})
+# from Loki, using the ECS-style structured-metadata fields the Alloy pipelines emit
+# (user_name, event_outcome, cyberark_code, source_ip). Auto-imported by the
+# kube-prometheus-stack Grafana sidecar via the grafana_dashboard label.
+#
+# The "Vault message-code volume" panel is the one to watch while tuning
+# SyslogMessageCodeFilter down from 0-999: it shows which codes dominate.
+# Expect to refine every panel once real data shapes are known.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cyberark-audit-dashboard
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+data:
+  cyberark-audit.json: |
+    {
+      "annotations": { "list": [] },
+      "editable": true,
+      "graphTooltip": 1,
+      "schemaVersion": 39,
+      "version": 1,
+      "uid": "cyberark-audit",
+      "title": "CyberArk / Audit",
+      "tags": ["cyberark", "audit", "security"],
+      "time": { "from": "now-24h", "to": "now" },
+      "refresh": "1m",
+      "templating": {
+        "list": [
+          {
+            "name": "datasource",
+            "label": "Loki",
+            "type": "datasource",
+            "query": "loki",
+            "current": { "selected": false, "text": "Loki", "value": "loki" },
+            "hide": 0
+          }
+        ]
+      },
+      "panels": [
+        {
+          "title": "Vault audit events / min",
+          "type": "timeseries",
+          "datasource": { "type": "loki", "uid": "${datasource}" },
+          "gridPos": { "h": 7, "w": 12, "x": 0, "y": 0 },
+          "fieldConfig": { "defaults": { "custom": { "drawStyle": "bars", "fillOpacity": 40 } } },
+          "targets": [
+            { "refId": "A", "expr": "sum(count_over_time({app=\"cyberark\"} [$__auto]))", "legendFormat": "events" }
+          ]
+        },
+        {
+          "title": "Logon outcome (Vault)",
+          "type": "timeseries",
+          "datasource": { "type": "loki", "uid": "${datasource}" },
+          "gridPos": { "h": 7, "w": 12, "x": 12, "y": 0 },
+          "targets": [
+            { "refId": "A", "expr": "sum(count_over_time({app=\"cyberark\"} |~ \"(?i)logon|authenticate\" | event_outcome=\"success\" [$__auto]))", "legendFormat": "success" },
+            { "refId": "B", "expr": "sum(count_over_time({app=\"cyberark\"} |~ \"(?i)logon|authenticate\" | event_outcome=\"failure\" [$__auto]))", "legendFormat": "failure" }
+          ]
+        },
+        {
+          "title": "Vault message-code volume (tune SyslogMessageCodeFilter)",
+          "type": "timeseries",
+          "datasource": { "type": "loki", "uid": "${datasource}" },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 7 },
+          "fieldConfig": { "defaults": { "custom": { "drawStyle": "bars", "stacking": { "mode": "normal" } } } },
+          "targets": [
+            { "refId": "A", "expr": "sum by (cyberark_code) (count_over_time({app=\"cyberark\"} | cyberark_code!=\"\" [$__auto]))", "legendFormat": "{{cyberark_code}}" }
+          ]
+        },
+        {
+          "title": "Top users by activity",
+          "type": "table",
+          "datasource": { "type": "loki", "uid": "${datasource}" },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 7 },
+          "targets": [
+            { "refId": "A", "instant": true, "expr": "topk(15, sum by (user_name) (count_over_time({app=\"cyberark\"} | user_name!=\"\" [$__range])))" }
+          ]
+        },
+        {
+          "title": "Vault audit stream (raw CEF)",
+          "type": "logs",
+          "datasource": { "type": "loki", "uid": "${datasource}" },
+          "gridPos": { "h": 10, "w": 24, "x": 0, "y": 15 },
+          "options": { "showTime": true, "wrapLogMessage": true, "enableLogDetails": true },
+          "targets": [
+            { "refId": "A", "expr": "{app=\"cyberark\"}" }
+          ]
+        },
+        {
+          "title": "Windows security events (component servers)",
+          "type": "logs",
+          "datasource": { "type": "loki", "uid": "${datasource}" },
+          "gridPos": { "h": 10, "w": 24, "x": 0, "y": 25 },
+          "options": { "showTime": true, "wrapLogMessage": true, "enableLogDetails": true },
+          "targets": [
+            { "refId": "A", "expr": "{job=\"winevent\", channel=\"Security\"}" }
+          ]
+        }
+      ]
+    }
