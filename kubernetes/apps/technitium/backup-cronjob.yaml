@@ -60,7 +60,7 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: fetch
-              image: docker.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+              image: docker.io/alpine/k8s:1.36.8@sha256:b8b23ddaa464e75889d71fcd8581d19bcad4d0b84d42ee7532afe2806031c034
               command: ["/bin/sh", "-c"]
               args:
                 - |
