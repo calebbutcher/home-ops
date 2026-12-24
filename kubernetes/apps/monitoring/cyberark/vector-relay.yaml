@@ -43,26 +43,24 @@ data:
         type: remap
         inputs: [cyberark_tcp]
         source: |
+          # VRL is strict: `??` is only for FALLIBLE expressions. parse_regex() is
+          # fallible, so `parse_regex(...).field ?? default` is valid — but caching
+          # the result first (`x = parse_regex(...) ?? {}` then `x.field ?? ""`) makes
+          # the field access infallible and VRL rejects the `??` (error E651). So keep
+          # the coalesce on the parse_regex call itself, one field per call.
           raw = to_string(.message) ?? ""
           # Vault hostname = the token immediately before "CEF:" (bounded label).
-          hm = parse_regex(raw, r'(?P<host>\S+)\s+CEF:') ?? {}
-          .vault_host = hm.host ?? "unknown"
+          .vault_host = parse_regex(raw, r'(?P<host>\S+)\s+CEF:').host ?? "unknown"
           # CEF header: CEF:Ver|Vendor|Product|DevVer|SignatureID|Name|Severity|
-          ch = parse_regex(raw, r'CEF:\d+\|[^|]*\|[^|]*\|[^|]*\|(?P<code>[^|]*)\|(?P<name>[^|]*)\|[^|]*\|') ?? {}
-          .cyberark_code = ch.code ?? ""
-          .event_action = ch.name ?? ""
+          .cyberark_code = parse_regex(raw, r'CEF:\d+\|[^|]*\|[^|]*\|[^|]*\|(?P<v>[^|]*)\|').v ?? ""
+          .event_action = parse_regex(raw, r'CEF:\d+\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|(?P<v>[^|]*)\|').v ?? ""
           # CEF extension keys the Arcsight XSL emits (verified on 15.2). [^\s]+
           # truncates values with spaces (e.g. a safe name) -- widen if needed.
-          u = parse_regex(raw, r'(?:^|\s)suser=(?P<v>\S+)') ?? {}
-          .user_name = u.v ?? ""
-          s = parse_regex(raw, r'(?:^|\s)shost=(?P<v>\S+)') ?? {}
-          .source_ip = s.v ?? ""
-          f = parse_regex(raw, r'(?:^|\s)fname=(?P<v>\S+)') ?? {}
-          .object_name = f.v ?? ""
-          c2 = parse_regex(raw, r'(?:^|\s)cs2=(?P<v>\S+)') ?? {}
-          .safe_name = c2.v ?? ""
-          c1 = parse_regex(raw, r'(?:^|\s)cs1=(?P<v>\S+)') ?? {}
-          .affected_user = c1.v ?? ""
+          .user_name = parse_regex(raw, r'(?:^|\s)suser=(?P<v>\S+)').v ?? ""
+          .source_ip = parse_regex(raw, r'(?:^|\s)shost=(?P<v>\S+)').v ?? ""
+          .object_name = parse_regex(raw, r'(?:^|\s)fname=(?P<v>\S+)').v ?? ""
+          .safe_name = parse_regex(raw, r'(?:^|\s)cs2=(?P<v>\S+)').v ?? ""
+          .affected_user = parse_regex(raw, r'(?:^|\s)cs1=(?P<v>\S+)').v ?? ""
 
     sinks:
       loki:
@@ -113,7 +111,7 @@ spec:
       annotations:
         # Roll the pod when the config changes (plain ConfigMap mounts don't
         # trigger a rollout on their own).
-        checksum/config: cyberark-vector-v1
+        checksum/config: cyberark-vector-v2
     spec:
       securityContext:
         runAsNonRoot: true
