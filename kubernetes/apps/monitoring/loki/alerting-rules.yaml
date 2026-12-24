@@ -4,7 +4,7 @@
 # since auth_enabled:false); each data key below becomes a rule file the ruler
 # loads. Firing alerts go to the kube-prometheus-stack Alertmanager, which routes
 # them to Discord (#cluster-alerts) via the catch-all `discord` AlertmanagerConfig.
-# Six rule files (this list said "two" until 2026-08-20, when it had already been
+# Seven rule files (this list said "two" until 2026-08-20, when it had already been
 # five for some time — if you add a data key, add a line here):
 #   * truenas-nic.yaml — kernel NIC-hang signatures (the bnxt_en/bond01 stall).
 #   * truenas-zfs.yaml — real-time ZFS events from ZED (checksum/IO/data errors,
@@ -17,6 +17,10 @@
 #     the SSH/sudo auth-failure rules.
 #   * security-authentik.yaml — brute-force detection on the IdP, which has no
 #     other coverage at all (see that section for why it has to live here).
+#   * cyberark.yaml — CyberArk DR replication monitoring, zero-touch (the DR Vault
+#     is unreachable by design): an audit-feed dead-man's-switch (primary/relay down
+#     ⇒ DR also unmonitored, since the 310/311 monitor rides the same feed) and a
+#     DR-failover detector (a second Vault host starts forwarding after promotion).
 #
 # ⚠️ This file was `rules-truenas.yaml` until 2026-08-20. It is NOT truenas-only,
 # and it cannot be split: the ruler reads a single directory, and the HelmRelease
@@ -439,3 +443,63 @@ data:
                 note that authentik.int.nerdbox.dev is behind the internal-only
                 allowlist — a public IP here would mean that allowlist is not working.
                 Inspect in Loki: {namespace="authentik"} |= `"action": "login_failed"`
+  cyberark.yaml: |
+    groups:
+      - name: cyberark-dr
+        # Zero-touch DR replication monitoring. The DR Vault is a hardened, fully
+        # isolated server: nothing can reach it (no probe, no agent, no share), and
+        # in standby its Vault service is stopped so it forwards no syslog. Both
+        # rules are therefore push-based, derived entirely from the primary's audit
+        # feed via the Vector relay (cyberark/vector-relay.yaml).
+        #
+        # NOT covered: actual replication LAG/currency — that lives only in
+        # padr.log / padr.ini on the DR Vault and is unreachable from here. A
+        # heartbeat on the 310/311 "Monitor DR Replication" codes is intentionally
+        # omitted until their true interval is measured (first sample showed ~1 per
+        # 30m+, not the PADR 5-minute ReplicateInterval, which is a DR-side cycle not
+        # audited to syslog).
+        rules:
+          # Dead-man's-switch on the whole CyberArk audit feed. The primary emits a
+          # steady stream (CPM Retrieve File every few minutes + periodic jobs), so
+          # 30m of total silence means the primary Vault is down, the Vector relay is
+          # down, or the Vault->10.2.169.85:1517 path is broken. The DR monitor
+          # (310/311) rides this same feed, so DR is unmonitored whenever this fires.
+          # 30m is deliberately generous vs the first day's observed rate; tighten
+          # once a full quiet period (overnight/weekend) is seen. absent_over_time
+          # returns 1 only when the selector had ZERO entries across the whole range,
+          # so a brief relay restart cannot trip it.
+          - alert: CyberArkVaultAuditSilent
+            expr: absent_over_time({app="cyberark"}[30m])
+            for: 2m
+            labels:
+              severity: critical
+              component: cyberark
+            annotations:
+              summary: "CyberArk Vault audit feed silent 30m (primary/relay down, DR unmonitored)"
+              description: >-
+                No CyberArk Vault audit records reached Loki in 30m. The primary Vault
+                normally forwards continuously, so this means the primary is down, the
+                Vector relay (monitoring/vector-cyberark) is down, or the syslog path
+                to 10.2.169.85:1517 is broken — and the DR-replication monitor rides
+                this feed, so DR is also unmonitored. Check the relay pod and the
+                Vault's DBParm.ini [SYSLOG] forwarding.
+          # Failover detector. In normal operation exactly one Vault host forwards
+          # (the primary). The DR Vault only starts its Vault service — and thus only
+          # forwards syslog — once promoted to active, so a second distinct `host` in
+          # the feed means a failover happened (planned or not). Requires the DR
+          # Vault's DBParm.ini [SYSLOG] to also target 10.2.169.85 (recommended anyway,
+          # for audit continuity after failover). Assumes a single primary normally
+          # forwards; revisit if a Vault cluster sends multiple hostnames.
+          - alert: CyberArkDRFailoverDetected
+            expr: count(sum by (host) (count_over_time({app="cyberark"}[10m]))) > 1
+            for: 2m
+            labels:
+              severity: critical
+              component: cyberark
+            annotations:
+              summary: "Second CyberArk Vault host forwarding — possible DR failover"
+              description: >-
+                More than one distinct CyberArk Vault host is sending audit records.
+                The DR Vault forwards only after promotion to active, so this likely
+                means a failover occurred. Confirm whether it was expected, and check
+                the primary.
