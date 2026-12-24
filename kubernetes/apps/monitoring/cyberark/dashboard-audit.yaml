@@ -99,6 +99,26 @@ data:
           "targets": [
             { "refId": "A", "expr": "{job=\"winevent\", channel=\"Security\"}" }
           ]
+        },
+        {
+          "title": "Recommended-to-monitor events (CyberArk vendor code set)",
+          "type": "table",
+          "datasource": { "type": "loki", "uid": "${datasource}" },
+          "gridPos": { "h": 10, "w": 12, "x": 0, "y": 35 },
+          "options": { "showHeader": true },
+          "targets": [
+            { "refId": "A", "instant": true, "expr": "sum by (cyberark_code, event_action) (count_over_time({app=\"cyberark\"} | cyberark_code=~\"4|22|24|31|38|57|60|130|295|300|302|308|319|344|346|359|360|361|362|378|380|411|412\" [$__range]))" }
+          ]
+        },
+        {
+          "title": "Recommended-to-monitor events over time",
+          "type": "timeseries",
+          "datasource": { "type": "loki", "uid": "${datasource}" },
+          "gridPos": { "h": 10, "w": 12, "x": 12, "y": 35 },
+          "fieldConfig": { "defaults": { "custom": { "drawStyle": "bars", "stacking": { "mode": "normal" } } } },
+          "targets": [
+            { "refId": "A", "expr": "sum by (event_action) (count_over_time({app=\"cyberark\"} | cyberark_code=~\"4|22|24|31|38|57|60|130|295|300|302|308|319|344|346|359|360|361|362|378|380|411|412\" [$__auto]))", "legendFormat": "{{event_action}}" }
+          ]
         }
       ]
     }
