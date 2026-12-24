@@ -156,43 +156,60 @@ spec:
           // CyberArk Digital Vault audit (CEF)
           // ---------------------------------------------------------------
           // The Vault forwards every audit record here in CEF via its native
-          // DBParm.ini [SYSLOG] (Arcsight.sample.xsl). Static labels only — the
-          // per-event detail (user, safe, source IP, message code) is pulled into
-          // STRUCTURED METADATA below, never labels, the same discipline as the
-          // geoip stage in alloy/helmrelease.yaml: those values are effectively
-          // unbounded and would mint a Loki stream each. If no lines arrive, the
-          // Vault is emitting RFC3164 — switch syslog_format to "rfc3164".
+          // DBParm.ini [SYSLOG] (Arcsight.sample.xsl). Static labels only (+ host
+          // via the relabel below) — the per-event detail (user, safe, source IP,
+          // message code) is pulled into STRUCTURED METADATA by loki.process, never
+          // labels, same discipline as the geoip stage in alloy/helmrelease.yaml.
+          //
+          // ⚠️ PARSE AS RFC3164, and the Vault MUST run UseLegacySyslogFormat=Yes.
+          // CyberArk's "RFC5424" output (UseLegacySyslogFormat=No) jams the CEF
+          // payload where RFC5424 expects APP-NAME..STRUCTURED-DATA, with no nil
+          // `-`, so the strict rfc5424 parser rejects every line ("expecting a
+          // structured data section .. or a nil value"). Legacy BSD/RFC3164 framing
+          // parses cleanly and drops the CEF into the message body for loki.process.
+          // Verified against a live 15.2 Vault, 2026-12-24. See docs/cyberark-deploy.md.
           loki.source.syslog "cyberark" {
             listener {
               address       = "0.0.0.0:1517"
               protocol      = "tcp"
-              syslog_format = "rfc5424"
+              syslog_format = "rfc3164"
               labels        = { job = "syslog", app = "cyberark", component = "vault" }
             }
-            forward_to = [loki.process.cyberark.receiver]
+            relabel_rules = loki.relabel.cyberark_host.rules
+            forward_to    = [loki.process.cyberark.receiver]
+          }
+
+          // Promote the Vault hostname to a bounded `host` label (one per Vault —
+          // primary / DR / satellite). Same pattern as proxmox_host above.
+          loki.relabel "cyberark_host" {
+            forward_to = []
+            rule {
+              source_labels = ["__syslog_message_hostname"]
+              target_label  = "host"
+            }
           }
 
           // Normalize CEF to the common ECS-style field set so this feed lines up
-          // with the component-server Alloy and with future Sigma detections. Alloy
-          // has no native CEF stage, so the header is a regex and each extension
-          // key is pulled out individually (robust to missing fields; a line that
-          // matches nothing passes through untouched).
+          // with the component-server Alloy and future Sigma detections. The header
+          // is anchored on the pipe structure + `act=` rather than the literal
+          // "CEF:" prefix, because the rfc3164 parser may consume "CEF" as the
+          // syslog tag; the |id|name|sev|act= shape survives either way. Extension
+          // keys are the ones the Arcsight XSL actually emits (verified on 15.2):
+          // suser=acting user, shost=source host/IP, fname=target object,
+          // cs2=Safe Name, cs1=Affected User Name.
           //
-          // ⚠️ The exact CEF extension keys depend on the Vault version's
-          // Arcsight.sample.xsl output — confirm against a real sample and adjust.
-          // The [^|\s] captures also truncate any value containing a space (e.g. a
-          // safe name with spaces); widen those once the real format is known.
+          // ⚠️ [^\s]+ truncates any value containing a space (e.g. a safe name with
+          // spaces) — widen during the baseline if real data needs it. A line that
+          // matches nothing passes through untouched.
           loki.process "cyberark" {
-            // CEF:Version|Vendor|Product|Ver|DeviceEventClassID|Name|Severity|Ext
             stage.regex {
-              expression = `CEF:\d+\|[^|]*\|[^|]*\|[^|]*\|(?P<cyberark_code>[^|]*)\|(?P<event_action>[^|]*)\|(?P<severity>[^|]*)\|`
+              expression = `\|(?P<cyberark_code>[0-9]+)\|(?P<event_action>[^|]*)\|(?P<severity>[0-9]+)\|act=`
             }
             stage.regex { expression = `(?:^|\s)suser=(?P<user_name>[^\s]+)` }
-            stage.regex { expression = `(?:^|\s)src=(?P<source_ip>[^\s]+)` }
-            stage.regex { expression = `(?:^|\s)duser=(?P<target_name>[^\s]+)` }
+            stage.regex { expression = `(?:^|\s)shost=(?P<source_ip>[^\s]+)` }
             stage.regex { expression = `(?:^|\s)fname=(?P<object_name>[^\s]+)` }
-            stage.regex { expression = `(?:^|\s)shost=(?P<host_name>[^\s]+)` }
-            stage.regex { expression = `(?:^|\s)outcome=(?P<event_outcome>[^\s]+)` }
+            stage.regex { expression = `(?:^|\s)cs2=(?P<safe_name>[^\s]+)` }
+            stage.regex { expression = `(?:^|\s)cs1=(?P<affected_user>[^\s]+)` }
 
             // Empty value => "same key as the extracted field"; absent fields are
             // simply omitted. Queryable in LogQL, never indexed (needs schema v13 +
@@ -203,10 +220,9 @@ spec:
                 event_action  = "",
                 user_name     = "",
                 source_ip     = "",
-                target_name   = "",
                 object_name   = "",
-                host_name     = "",
-                event_outcome = "",
+                safe_name     = "",
+                affected_user = "",
               }
             }
             forward_to = [loki.write.default.receiver]
