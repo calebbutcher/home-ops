@@ -13,7 +13,9 @@ in Phase 2 once a baseline is established). The plan's phasing:
 
 ```
 Digital Vault (Windows, HARDENED — NO agent)
-  └─ DBParm.ini [SYSLOG] → CEF/RFC5424/TCP → 10.2.169.83:1517 (alloy-syslog) → Loki
+  └─ DBParm.ini [SYSLOG] → CEF/TCP → 10.2.169.85:1517 (Vector relay) → Loki
+       (Vector, not Alloy: the Vault's syslog is non-conformant in both modes and
+        Alloy's strict parser can't take it — see cyberark/vector-relay.yaml)
 
 PVWA / PSM / CPM (Windows)
   └─ Grafana Alloy (service)
@@ -28,8 +30,10 @@ installing anything on it. Native syslog only.
 ## 1. Cluster side (Flux — in this repo)
 
 Already committed under `kubernetes/apps/monitoring/`:
-- `alloy/helmrelease-syslog.yaml` — new `:1517` CEF listener (`app="cyberark"`), with a
-  `loki.process` that normalizes CEF → ECS structured-metadata fields.
+- `cyberark/vector-relay.yaml` — the Vault audit receiver: a lenient Vector relay on
+  MetalLB `10.2.169.85:1517` that parses CEF → ECS structured-metadata fields and pushes
+  to Loki (`app="cyberark"`). Alloy's strict `loki.source.syslog` can't ingest the
+  Vault's output, so it is NOT used for this feed.
 - `kube-prometheus-stack/helmrelease.yaml` — `enableRemoteWriteReceiver: true`.
 - `cyberark/` — push Ingresses, basic-auth middleware, both dashboards.
 
@@ -43,31 +47,30 @@ Edit `...\PrivateArk\Server\Conf\DBParm.ini`, `[SYSLOG]` section:
 
 ```ini
 [SYSLOG]
-SyslogServerIP=10.2.169.83
+SyslogServerIP=10.2.169.85
 SyslogServerPort=1517
 SyslogServerProtocol=TCP
 SyslogTranslatorFile=Syslog\Arcsight.sample.xsl
-UseLegacySyslogFormat=Yes
+UseLegacySyslogFormat=No
 SyslogMessageCodeFilter=0-999
 ```
 
-- **`UseLegacySyslogFormat=Yes` is required.** With `No`, the Vault emits a broken
-  RFC5424 header — it places the CEF payload where RFC5424 expects
-  `APP-NAME..STRUCTURED-DATA`, with no nil `-`, so Alloy's strict rfc5424 parser
-  rejects every line (`error parsing syslog stream: expecting a structured data
-  section ... or a nil value`). `Yes` produces legacy BSD/RFC3164 framing, which the
-  `loki.source.syslog "cyberark"` listener parses (`syslog_format = "rfc3164"`).
-  Confirmed against a 15.2 Vault, 2026-12-24.
+- **Point at `10.2.169.85` (the Vector relay), not `.83`.** The Vector `socket` source
+  is lenient, so **either** `UseLegacySyslogFormat` value works — it reads the line as-is
+  and pulls the CEF out with regex. (This is why we need Vector: the Vault's "RFC5424"
+  output jams CEF where structured-data belongs with no nil `-`, and its legacy output
+  drops the `<PRI>` so the first byte is `D` — Alloy's strict syslog parser rejects both.
+  Confirmed against a 15.2 Vault, 2026-12-24.)
 - `0-999` forwards everything to start — this is the noisiest setting on purpose, so
   the "Vault message-code volume" dashboard panel can show what to trim. Narrow it once
   the useful codes are known.
 - Restart the Vault via Central Administration (stop/start PrivateArk Server) to apply.
 - Confirmed CEF shape (Arcsight XSL): `CEF:0|Cyber-Ark|Vault|<ver>|<id>|<name>|<sev>|
   act=.. suser=<user> shost=<src ip> fname=<object> cs1=<affected user> cs2=<safe>`.
-  The Alloy pipeline maps these to `cyberark_code / event_action / user_name /
-  source_ip / object_name / affected_user / safe_name` structured metadata.
-- **Later (P2+ hardening):** switch to `SyslogServerProtocol=TLS` with a cert on the
-  Alloy listener — these are sensitive audit records.
+  The Vector relay maps these to `cyberark_code / event_action / user_name / source_ip /
+  object_name / affected_user / safe_name` structured metadata.
+- **Later (P2+ hardening):** switch to `SyslogServerProtocol=TLS` (Vector `socket`
+  supports a `tls` block) — these are sensitive audit records.
 
 ## 3. Component servers (PVWA / PSM / CPM)
 
@@ -82,8 +85,8 @@ SyslogMessageCodeFilter=0-999
 
 ## 4. Verify
 
-- Vault: `kubectl -n monitoring logs deploy/alloy-syslog` shows the listener; Grafana
-  Explore `{app="cyberark"}` returns CEF lines after a Vault action.
+- Vault: `kubectl -n monitoring logs deploy/vector-cyberark` shows the relay healthy;
+  Grafana Explore `{app="cyberark"}` returns CEF lines after a Vault action.
 - Component: `{job="cyberark", component="cpm"}` and `{job="winevent", component="cpm"}`
   return lines; Alloy's debug UI (`http://<host>:12345`) shows components healthy.
 - Metrics: Prometheus/Grafana show `up{job="cyberark-windows"}` and

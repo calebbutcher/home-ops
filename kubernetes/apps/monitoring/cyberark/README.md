@@ -7,6 +7,7 @@ stack. See `docs/cyberark/` for the Vault runbook and the Windows Alloy config.
 
 | File | Purpose |
 | --- | --- |
+| `vector-relay.yaml` | Lenient Vector relay (MetalLB `10.2.169.85:1517`) that receives the Vault's non-conformant CEF syslog, parses it, and pushes to Loki. Alloy's strict syslog parser can't take the Vault, so this replaces the retired `:1517` Alloy listener. |
 | `ingress-loki-push.yaml` | Write-only `loki-push.int.nerdbox.dev` → `loki-gateway` (`/loki/api/v1/push` only). |
 | `ingress-prom-push.yaml` | Write-only `prom-push.int.nerdbox.dev` → Prometheus (`/api/v1/write`, remote_write). |
 | `middleware-basic-auth.yaml` | Traefik `cyberark-push-auth` basic-auth gate for both push Ingresses. |
