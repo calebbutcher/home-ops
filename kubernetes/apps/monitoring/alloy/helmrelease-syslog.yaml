@@ -24,8 +24,9 @@ spec:
   values:
     # Remote-syslog receiver for external hosts that can't run the in-cluster pod-log
     # Alloy: the TrueNAS NAS (10.2.40.10, :1514), the 4-node Proxmox VE cluster
-    # (:1515), the Technitium DNS query logs (:1516) and the CyberArk Digital Vault
-    # audit feed (:1517, CEF). TrueNAS forwards its journal here so the NIC-hang smoking gun — NETDEV
+    # (:1515) and the Technitium DNS query logs (:1516). (The CyberArk Vault audit feed
+    # is NOT here — it uses the lenient Vector relay, cyberark/vector-relay.yaml.)
+    # TrueNAS forwards its journal here so the NIC-hang smoking gun — NETDEV
     # WATCHDOG / "Detected Hardware Unit Hang" / transmit-queue-timed-out — lands in
     # Loki; the PVE nodes forward their journals (incl. Ceph + corosync) for the same
     # root-cause + searchable-record reasons. Single Deployment replica (like
@@ -55,14 +56,6 @@ spec:
         - name: syslog-dns  # port names max 15 chars
           port: 1516
           targetPort: 1516
-          protocol: TCP
-        # Fourth listener: CyberArk Digital Vault audit records. The Vault is a
-        # hardened appliance we do NOT put an agent on — it forwards natively via
-        # DBParm.ini [SYSLOG] in CEF (Arcsight.sample.xsl translator). Same LB IP,
-        # own port so its app="cyberark" labels stay isolated from the others.
-        - name: syslog-cyberark
-          port: 1517
-          targetPort: 1517
           protocol: TCP
       configMap:
         content: |-
@@ -152,81 +145,10 @@ spec:
             }
           }
 
-          // ---------------------------------------------------------------
-          // CyberArk Digital Vault audit (CEF)
-          // ---------------------------------------------------------------
-          // The Vault forwards every audit record here in CEF via its native
-          // DBParm.ini [SYSLOG] (Arcsight.sample.xsl). Static labels only (+ host
-          // via the relabel below) — the per-event detail (user, safe, source IP,
-          // message code) is pulled into STRUCTURED METADATA by loki.process, never
-          // labels, same discipline as the geoip stage in alloy/helmrelease.yaml.
-          //
-          // ⚠️ PARSE AS RFC3164, and the Vault MUST run UseLegacySyslogFormat=Yes.
-          // CyberArk's "RFC5424" output (UseLegacySyslogFormat=No) jams the CEF
-          // payload where RFC5424 expects APP-NAME..STRUCTURED-DATA, with no nil
-          // `-`, so the strict rfc5424 parser rejects every line ("expecting a
-          // structured data section .. or a nil value"). Legacy BSD/RFC3164 framing
-          // parses cleanly and drops the CEF into the message body for loki.process.
-          // Verified against a live 15.2 Vault, 2026-12-24. See docs/cyberark-deploy.md.
-          loki.source.syslog "cyberark" {
-            listener {
-              address       = "0.0.0.0:1517"
-              protocol      = "tcp"
-              syslog_format = "rfc3164"
-              labels        = { job = "syslog", app = "cyberark", component = "vault" }
-            }
-            relabel_rules = loki.relabel.cyberark_host.rules
-            forward_to    = [loki.process.cyberark.receiver]
-          }
-
-          // Promote the Vault hostname to a bounded `host` label (one per Vault —
-          // primary / DR / satellite). Same pattern as proxmox_host above.
-          loki.relabel "cyberark_host" {
-            forward_to = []
-            rule {
-              source_labels = ["__syslog_message_hostname"]
-              target_label  = "host"
-            }
-          }
-
-          // Normalize CEF to the common ECS-style field set so this feed lines up
-          // with the component-server Alloy and future Sigma detections. The header
-          // is anchored on the pipe structure + `act=` rather than the literal
-          // "CEF:" prefix, because the rfc3164 parser may consume "CEF" as the
-          // syslog tag; the |id|name|sev|act= shape survives either way. Extension
-          // keys are the ones the Arcsight XSL actually emits (verified on 15.2):
-          // suser=acting user, shost=source host/IP, fname=target object,
-          // cs2=Safe Name, cs1=Affected User Name.
-          //
-          // ⚠️ [^\s]+ truncates any value containing a space (e.g. a safe name with
-          // spaces) — widen during the baseline if real data needs it. A line that
-          // matches nothing passes through untouched.
-          loki.process "cyberark" {
-            stage.regex {
-              expression = `\|(?P<cyberark_code>[0-9]+)\|(?P<event_action>[^|]*)\|(?P<severity>[0-9]+)\|act=`
-            }
-            stage.regex { expression = `(?:^|\s)suser=(?P<user_name>[^\s]+)` }
-            stage.regex { expression = `(?:^|\s)shost=(?P<source_ip>[^\s]+)` }
-            stage.regex { expression = `(?:^|\s)fname=(?P<object_name>[^\s]+)` }
-            stage.regex { expression = `(?:^|\s)cs2=(?P<safe_name>[^\s]+)` }
-            stage.regex { expression = `(?:^|\s)cs1=(?P<affected_user>[^\s]+)` }
-
-            // Empty value => "same key as the extracted field"; absent fields are
-            // simply omitted. Queryable in LogQL, never indexed (needs schema v13 +
-            // tsdb, which loki/helmrelease.yaml already runs).
-            stage.structured_metadata {
-              values = {
-                cyberark_code = "",
-                event_action  = "",
-                user_name     = "",
-                source_ip     = "",
-                object_name   = "",
-                safe_name     = "",
-                affected_user = "",
-              }
-            }
-            forward_to = [loki.write.default.receiver]
-          }
+          // NB: the CyberArk Vault audit feed does NOT land here. The Vault's syslog
+          // is non-conformant in both modes and Alloy's strict loki.source.syslog
+          // can't frame/parse it, so it goes through a dedicated lenient Vector relay
+          // instead — see cyberark/vector-relay.yaml.
 
           loki.write "default" {
             endpoint {

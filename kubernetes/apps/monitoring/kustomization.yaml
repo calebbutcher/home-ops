@@ -97,6 +97,7 @@ resources:
   # alloy/helmrelease-syslog.yaml. push-auth.sops.yaml holds the basic-auth
   # htpasswd the push Ingresses gate on.
   - cyberark/push-auth.sops.yaml
+  - cyberark/vector-relay.yaml
   - cyberark/middleware-basic-auth.yaml
   - cyberark/ingress-loki-push.yaml
   - cyberark/ingress-prom-push.yaml
