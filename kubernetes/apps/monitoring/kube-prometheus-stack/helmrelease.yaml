@@ -116,6 +116,16 @@ spec:
         # compact them locally).
         disableCompaction: true
 
+        # Accept remote_write pushes. The CyberArk Windows component servers
+        # (PVWA/PSM/CPM) are external to the cluster and run Grafana Alloy with the
+        # built-in windows exporter; Alloy pushes their host/service metrics in over
+        # the prom-push ingress (see apps/monitoring/cyberark/). Push, not scrape,
+        # keeps every connection outbound from the Windows hosts — the same
+        # direction as their Loki log push — so only one firewall hole is needed.
+        # Pushed samples land in the local TSDB and upload via the Thanos sidecar
+        # like everything else.
+        enableRemoteWriteReceiver: true
+
         # Allow Prometheus to scrape ServiceMonitors and PodMonitors from ALL
         # namespaces — not just those created by this chart. Critical for
         # picking up cert-manager, Cilium, and future app monitors.

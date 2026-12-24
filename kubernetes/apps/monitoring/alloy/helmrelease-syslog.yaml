@@ -24,7 +24,8 @@ spec:
   values:
     # Remote-syslog receiver for external hosts that can't run the in-cluster pod-log
     # Alloy: the TrueNAS NAS (10.2.40.10, :1514), the 4-node Proxmox VE cluster
-    # (:1515) and the Technitium DNS query logs (:1516). TrueNAS forwards its journal here so the NIC-hang smoking gun — NETDEV
+    # (:1515), the Technitium DNS query logs (:1516) and the CyberArk Digital Vault
+    # audit feed (:1517, CEF). TrueNAS forwards its journal here so the NIC-hang smoking gun — NETDEV
     # WATCHDOG / "Detected Hardware Unit Hang" / transmit-queue-timed-out — lands in
     # Loki; the PVE nodes forward their journals (incl. Ceph + corosync) for the same
     # root-cause + searchable-record reasons. Single Deployment replica (like
@@ -54,6 +55,14 @@ spec:
         - name: syslog-dns  # port names max 15 chars
           port: 1516
           targetPort: 1516
+          protocol: TCP
+        # Fourth listener: CyberArk Digital Vault audit records. The Vault is a
+        # hardened appliance we do NOT put an agent on — it forwards natively via
+        # DBParm.ini [SYSLOG] in CEF (Arcsight.sample.xsl translator). Same LB IP,
+        # own port so its app="cyberark" labels stay isolated from the others.
+        - name: syslog-cyberark
+          port: 1517
+          targetPort: 1517
           protocol: TCP
       configMap:
         content: |-
@@ -141,6 +150,66 @@ spec:
               source_labels = ["__syslog_message_hostname"]
               target_label  = "host"
             }
+          }
+
+          // ---------------------------------------------------------------
+          // CyberArk Digital Vault audit (CEF)
+          // ---------------------------------------------------------------
+          // The Vault forwards every audit record here in CEF via its native
+          // DBParm.ini [SYSLOG] (Arcsight.sample.xsl). Static labels only — the
+          // per-event detail (user, safe, source IP, message code) is pulled into
+          // STRUCTURED METADATA below, never labels, the same discipline as the
+          // geoip stage in alloy/helmrelease.yaml: those values are effectively
+          // unbounded and would mint a Loki stream each. If no lines arrive, the
+          // Vault is emitting RFC3164 — switch syslog_format to "rfc3164".
+          loki.source.syslog "cyberark" {
+            listener {
+              address       = "0.0.0.0:1517"
+              protocol      = "tcp"
+              syslog_format = "rfc5424"
+              labels        = { job = "syslog", app = "cyberark", component = "vault" }
+            }
+            forward_to = [loki.process.cyberark.receiver]
+          }
+
+          // Normalize CEF to the common ECS-style field set so this feed lines up
+          // with the component-server Alloy and with future Sigma detections. Alloy
+          // has no native CEF stage, so the header is a regex and each extension
+          // key is pulled out individually (robust to missing fields; a line that
+          // matches nothing passes through untouched).
+          //
+          // ⚠️ The exact CEF extension keys depend on the Vault version's
+          // Arcsight.sample.xsl output — confirm against a real sample and adjust.
+          // The [^|\s] captures also truncate any value containing a space (e.g. a
+          // safe name with spaces); widen those once the real format is known.
+          loki.process "cyberark" {
+            // CEF:Version|Vendor|Product|Ver|DeviceEventClassID|Name|Severity|Ext
+            stage.regex {
+              expression = `CEF:\d+\|[^|]*\|[^|]*\|[^|]*\|(?P<cyberark_code>[^|]*)\|(?P<event_action>[^|]*)\|(?P<severity>[^|]*)\|`
+            }
+            stage.regex { expression = `(?:^|\s)suser=(?P<user_name>[^\s]+)` }
+            stage.regex { expression = `(?:^|\s)src=(?P<source_ip>[^\s]+)` }
+            stage.regex { expression = `(?:^|\s)duser=(?P<target_name>[^\s]+)` }
+            stage.regex { expression = `(?:^|\s)fname=(?P<object_name>[^\s]+)` }
+            stage.regex { expression = `(?:^|\s)shost=(?P<host_name>[^\s]+)` }
+            stage.regex { expression = `(?:^|\s)outcome=(?P<event_outcome>[^\s]+)` }
+
+            // Empty value => "same key as the extracted field"; absent fields are
+            // simply omitted. Queryable in LogQL, never indexed (needs schema v13 +
+            // tsdb, which loki/helmrelease.yaml already runs).
+            stage.structured_metadata {
+              values = {
+                cyberark_code = "",
+                event_action  = "",
+                user_name     = "",
+                source_ip     = "",
+                target_name   = "",
+                object_name   = "",
+                host_name     = "",
+                event_outcome = "",
+              }
+            }
+            forward_to = [loki.write.default.receiver]
           }
 
           loki.write "default" {

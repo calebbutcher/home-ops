@@ -93,3 +93,11 @@ resources:
   - kube-prometheus-stack/prometheusrule-oom.yaml
   - kube-prometheus-stack/prometheusrule-smart.yaml
   - smart/dashboard.yaml
+  # CyberArk PAM ingestion (v1). The Vault audit listener lives in
+  # alloy/helmrelease-syslog.yaml; push-auth.sops.yaml is created out-of-band
+  # (see cyberark/README.md) and added here once it exists.
+  - cyberark/middleware-basic-auth.yaml
+  - cyberark/ingress-loki-push.yaml
+  - cyberark/ingress-prom-push.yaml
+  - cyberark/dashboard-audit.yaml
+  - cyberark/dashboard-health.yaml

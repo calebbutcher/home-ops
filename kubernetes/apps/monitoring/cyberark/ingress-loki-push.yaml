@@ -1,0 +1,37 @@
+---
+# Write-only Loki push endpoint for the external CyberArk Windows component servers
+# (PVWA/PSM/CPM), which run Grafana Alloy and cannot reach the ClusterIP loki-gateway
+# directly. Mirrors grafana-ingress.yaml (same entrypoint, cluster-issuer, external-dns
+# CNAME to the single self-healing ingress record).
+#
+# Locked down two ways because Loki has auth_enabled:false — anyone who reaches the
+# gateway can read AND write every tenant's logs:
+#   1. Only the `/loki/api/v1/push` path is routed here (no query/label/read APIs).
+#   2. internal-only (RFC1918) + cyberark-push-auth (basic auth) middlewares.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cyberark-loki-push
+  namespace: monitoring
+  annotations:
+    external-dns.kubernetes.io/target: ingress.int.nerdbox.dev
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.middlewares: traefik-internal-only@kubernetescrd,monitoring-cyberark-push-auth@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - loki-push.int.nerdbox.dev
+      secretName: cyberark-loki-push-tls
+  rules:
+    - host: loki-push.int.nerdbox.dev
+      http:
+        paths:
+          - path: /loki/api/v1/push
+            pathType: Prefix
+            backend:
+              service:
+                name: loki-gateway
+                port:
+                  number: 80
