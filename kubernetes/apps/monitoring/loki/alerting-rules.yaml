@@ -19,8 +19,9 @@
 #     other coverage at all (see that section for why it has to live here).
 #   * cyberark.yaml — CyberArk DR replication monitoring, zero-touch (the DR Vault
 #     is unreachable by design): an audit-feed dead-man's-switch (primary/relay down
-#     ⇒ DR also unmonitored, since the 310/311 monitor rides the same feed) and a
-#     DR-failover detector (a second Vault host starts forwarding after promotion).
+#     ⇒ DR also unmonitored, since the 310/311 monitor rides the same feed), a
+#     30-min DR-monitor heartbeat (310/311 absence), and a DR-failover detector (a
+#     second Vault host starts forwarding after promotion).
 #
 # ⚠️ This file was `rules-truenas.yaml` until 2026-08-20. It is NOT truenas-only,
 # and it cannot be split: the ruler reads a single directory, and the HelmRelease
@@ -503,3 +504,27 @@ data:
                 The DR Vault forwards only after promotion to active, so this likely
                 means a failover occurred. Confirm whether it was expected, and check
                 the primary.
+          # DR-monitor heartbeat. The primary's "Monitor DR Replication" job (310/311)
+          # ticks every 30m — measured min 30.0 / max 30.5 over 32 cycles on
+          # 2026-12-24, rock-steady. (That is the AUDITED cadence; the PADR 5-minute
+          # ReplicateInterval is a DR-side cycle that is not audited.) 75m of silence
+          # = ~2.5 missed cycles. Unlike CyberArkVaultAuditSilent this is specific to
+          # the DR monitor, so it catches "the monitor stalled while the rest of the
+          # Vault feed still flows". Confirms the monitor RUNS, not that DR is caught
+          # up — true replication lag lives in padr.log on the unreachable DR Vault.
+          - alert: CyberArkDRMonitorHeartbeat
+            expr: absent_over_time({app="cyberark"} | cyberark_code=~"310|311"[75m])
+            for: 2m
+            labels:
+              severity: critical
+              component: cyberark
+            annotations:
+              summary: "CyberArk DR replication monitor silent >75m (runs every 30m)"
+              description: >-
+                No "Monitor DR Replication" audit event (codes 310/311) has arrived in
+                75m, against a measured 30m cadence — about 2.5 missed cycles. The
+                primary's DR-replication monitoring has stalled, or the audit path for
+                it broke. If CyberArkVaultAuditSilent is also firing the whole feed is
+                down; if only this one, the DR monitor specifically stopped. Note this
+                confirms the monitor is running, not that DR replication is current —
+                that lag is in padr.log/padr.ini on the DR Vault, unreachable by design.
