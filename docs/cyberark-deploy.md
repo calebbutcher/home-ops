@@ -47,16 +47,25 @@ SyslogServerIP=10.2.169.83
 SyslogServerPort=1517
 SyslogServerProtocol=TCP
 SyslogTranslatorFile=Syslog\Arcsight.sample.xsl
-UseLegacySyslogFormat=No
+UseLegacySyslogFormat=Yes
 SyslogMessageCodeFilter=0-999
 ```
 
+- **`UseLegacySyslogFormat=Yes` is required.** With `No`, the Vault emits a broken
+  RFC5424 header — it places the CEF payload where RFC5424 expects
+  `APP-NAME..STRUCTURED-DATA`, with no nil `-`, so Alloy's strict rfc5424 parser
+  rejects every line (`error parsing syslog stream: expecting a structured data
+  section ... or a nil value`). `Yes` produces legacy BSD/RFC3164 framing, which the
+  `loki.source.syslog "cyberark"` listener parses (`syslog_format = "rfc3164"`).
+  Confirmed against a 15.2 Vault, 2026-12-24.
 - `0-999` forwards everything to start — this is the noisiest setting on purpose, so
   the "Vault message-code volume" dashboard panel can show what to trim. Narrow it once
   the useful codes are known.
 - Restart the Vault via Central Administration (stop/start PrivateArk Server) to apply.
-- If no lines appear in Loki, the Vault is emitting RFC3164 — flip `syslog_format` in
-  the `loki.source.syslog "cyberark"` block to `"rfc3164"`.
+- Confirmed CEF shape (Arcsight XSL): `CEF:0|Cyber-Ark|Vault|<ver>|<id>|<name>|<sev>|
+  act=.. suser=<user> shost=<src ip> fname=<object> cs1=<affected user> cs2=<safe>`.
+  The Alloy pipeline maps these to `cyberark_code / event_action / user_name /
+  source_ip / object_name / affected_user / safe_name` structured metadata.
 - **Later (P2+ hardening):** switch to `SyslogServerProtocol=TLS` with a cert on the
   Alloy listener — these are sensitive audit records.
 
