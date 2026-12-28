@@ -22,6 +22,7 @@ resources:
   - grafana-mcp/deployment.yaml
   - grafana-mcp/service.yaml
   - grafana-mcp/ingress.yaml
+  - grafana-mcp/secret.sops.yaml
   - kube-prometheus-stack/helmrelease.yaml
   - kube-prometheus-stack/alertmanagerconfig.yaml
   - kube-prometheus-stack/prometheusrule-truenas.yaml
