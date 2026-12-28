@@ -15,6 +15,14 @@ resources:
   - alertmanager-heartbeat.sops.yaml
   - alertmanager-n8n.sops.yaml
   - grafana-ingress.yaml
+  # Grafana MCP — Claude Code's read-only ingress to Grafana. The bearer-token
+  # Secret (grafana-mcp/secret.sops.yaml) is hand-made with the offline age key
+  # and added here before merge; see docs/grafana-mcp.md.
+  - grafana-mcp/minter-configmap.yaml
+  - grafana-mcp/deployment.yaml
+  - grafana-mcp/service.yaml
+  - grafana-mcp/ingress.yaml
+  - grafana-mcp/secret.sops.yaml
   - kube-prometheus-stack/helmrelease.yaml
   - kube-prometheus-stack/alertmanagerconfig.yaml
   - kube-prometheus-stack/prometheusrule-truenas.yaml
