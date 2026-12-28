@@ -4,7 +4,7 @@
 # since auth_enabled:false); each data key below becomes a rule file the ruler
 # loads. Firing alerts go to the kube-prometheus-stack Alertmanager, which routes
 # them to Discord (#cluster-alerts) via the catch-all `discord` AlertmanagerConfig.
-# Seven rule files (this list said "two" until 2026-08-20, when it had already been
+# Eight rule files (this list said "two" until 2026-08-20, when it had already been
 # five for some time — if you add a data key, add a line here):
 #   * truenas-nic.yaml — kernel NIC-hang signatures (the bnxt_en/bond01 stall).
 #   * truenas-zfs.yaml — real-time ZFS events from ZED (checksum/IO/data errors,
@@ -22,6 +22,10 @@
 #     ⇒ DR also unmonitored, since the 310/311 monitor rides the same feed), a
 #     30-min DR-monitor heartbeat (310/311 absence), and a DR-failover detector (a
 #     second Vault host starts forwarding after promotion).
+#   * minecraft.yaml — the out-of-cluster Minecraft server (CABIN modpack), whose
+#     logs reach Loki via the alloy-syslog :1517 listener: a crash/fatal detector
+#     and a sustained-ERROR-rate rule on {job="syslog", host="minecraft",
+#     stream="latest"}.
 #
 # ⚠️ This file was `rules-truenas.yaml` until 2026-08-20. It is NOT truenas-only,
 # and it cannot be split: the ruler reads a single directory, and the HelmRelease
@@ -528,3 +532,48 @@ data:
                 down; if only this one, the DR monitor specifically stopped. Note this
                 confirms the monitor is running, not that DR replication is current —
                 that lag is in padr.log/padr.ini on the DR Vault, unreachable by design.
+  minecraft.yaml: |
+    # The Minecraft server (CABIN modpack) runs in a screen session on a VM outside
+    # k3s; its latest.log reaches Loki via the alloy-syslog :1517 listener, queried
+    # by {job="syslog", host="minecraft", stream="latest"}. These catch a crash and a
+    # sustained error spike. NB: exact strings/levels vary by modpack — verify lines
+    # land first (Grafana Explore) and pin the regex/threshold against real samples.
+    groups:
+      - name: minecraft-server
+        rules:
+          - alert: MinecraftServerCrash
+            # Crash/fatal signatures in the console log. The modpack prints the crash
+            # report path and a FATAL line to latest.log on a hard failure.
+            expr: |
+              sum(count_over_time({job="syslog", host="minecraft", stream="latest"} |~ `(?i)(/FATAL\]|this crash report has been saved|encountered an unexpected exception|exception in server tick loop|failed to start the minecraft server)` [10m])) > 0
+            for: 0m
+            labels:
+              severity: critical
+              host: minecraft
+              component: minecraft
+            annotations:
+              summary: "Minecraft server crash/fatal message detected"
+              description: >-
+                A crash/fatal line appeared in the Minecraft server log in the last
+                10m. Inspect in Loki ({job="syslog", host="minecraft",
+                stream="latest"}) and check the screen session on the VM — the server
+                may have stopped. The full stack trace is in the debug stream
+                ({job="syslog", host="minecraft", stream="debug"}).
+          - alert: MinecraftHighErrorRate
+            # Sustained ERROR volume, not a single blip — modded servers log the odd
+            # benign ERROR. Threshold is a first guess against an unmeasured baseline;
+            # tune once a quiet period is seen.
+            expr: |
+              sum(count_over_time({job="syslog", host="minecraft", stream="latest", level="ERROR"} [10m])) > 20
+            for: 0m
+            labels:
+              severity: warning
+              host: minecraft
+              component: minecraft
+            annotations:
+              summary: "Minecraft server high ERROR rate"
+              description: >-
+                More than 20 ERROR-level lines in the Minecraft server log in 10m.
+                Inspect in Loki ({job="syslog", host="minecraft", stream="latest",
+                level="ERROR"}) — a misbehaving mod, a corrupt chunk, or a failing
+                integration. Check the debug stream for stack traces.
