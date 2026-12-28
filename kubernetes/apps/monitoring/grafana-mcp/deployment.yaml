@@ -38,6 +38,15 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
+        # Both images declare their non-root user by NAME (mcp-grafana, curl_user),
+        # which the kubelet can't verify against runAsNonRoot — it needs a numeric
+        # UID or the containers fail with CreateContainerConfigError. Pin one; both
+        # are static binaries that run fine as any UID. fsGroup makes the shared
+        # in-memory `creds`/tmp emptyDirs group-writable so the minter can write the
+        # token and the app can read it.
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
