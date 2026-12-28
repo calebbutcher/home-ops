@@ -173,13 +173,13 @@ spec:
           }
 
           // imfile ships one line per message, so re-join multi-line Java stack
-          // traces into one entry (a Minecraft line starts with "[HH:MM:SS]"), then
+          // traces into one entry (a modpack line starts with "[28Dec2026 15:13:28"), then
           // promote the Log4j level — the token after the thread, e.g.
           // "[Server thread/INFO] [modid]:" — to a bounded label. Player names/chat
           // stay OUT of labels (cardinality); query them in LogQL, as with DNS logs.
           loki.process "minecraft_latest" {
             stage.multiline {
-              firstline = "^\\[\\d{2}:\\d{2}:\\d{2}\\]"
+              firstline = "^\\[\\d{2}[A-Za-z]{3}\\d{4} \\d{2}:\\d{2}:\\d{2}"
             }
             stage.regex {
               expression = "\\[[^\\]]*/(?P<level>TRACE|DEBUG|INFO|WARN|ERROR|FATAL)\\]"
@@ -210,7 +210,7 @@ spec:
           // guess — tune once a baseline is seen. Dropped: loki_process_dropped_lines_total.
           loki.process "minecraft_debug" {
             stage.multiline {
-              firstline = "^\\[\\d{2}:\\d{2}:\\d{2}\\]"
+              firstline = "^\\[\\d{2}[A-Za-z]{3}\\d{4} \\d{2}:\\d{2}:\\d{2}"
             }
             stage.limit {
               rate  = 200

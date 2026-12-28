@@ -62,6 +62,24 @@ Most Linux distros already run rsyslog with the `imfile` module available.
    sudo systemctl restart rsyslog
    ```
 
+3. **Grant rsyslog read access to the log files (easy to miss).** rsyslog's
+   `imfile` runs as the unprivileged `syslog` user, not root. The files are
+   `-rw-rw-r--` owned by `minecraft:minecraft`, but `syslog` also needs **execute
+   (`x`) on every parent directory** to traverse to them, or `imfile` logs
+   `error accessing file ... Permission denied` and ships nothing (while `logger`/
+   `nc` tests still succeed, because they never touch the files — a misleading
+   "it works" signal). Make the dir chain traversable:
+
+   ```bash
+   sudo chmod o+x /minecraft /minecraft/cabin "/minecraft/cabin/CABIN 2.1.9" \
+                  "/minecraft/cabin/CABIN 2.1.9/logs"
+   sudo systemctl restart rsyslog
+   sudo journalctl -u rsyslog -n 20 --no-pager | grep -i imfile   # expect: no errors
+   ```
+
+   Tighter alternative (no world-traversable dirs): `sudo usermod -aG minecraft
+   syslog` + `chmod g+x` on the same chain, then restart.
+
 ## Verify
 
 In Grafana → Explore (Loki datasource):
