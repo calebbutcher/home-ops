@@ -1,0 +1,34 @@
+---
+# Internal-only ingress for the Grafana MCP (mirrors grafana-ingress.yaml). The
+# `traefik-internal-only` middleware restricts the router to RFC1918, so the only
+# thing that can reach it is the LAN/Tailscale; the mcp-grafana `--server-auth-token`
+# bearer (MCP_GRAFANA_SERVER_TOKEN) is the second factor. No CrowdSec bouncer for
+# the same reason grafana-ingress omits it (the bouncer trusts all of RFC1918, so
+# behind internal-only it is a no-op). No frame-deny header — this is an API, not a UI.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: grafana-mcp
+  namespace: monitoring
+  annotations:
+    external-dns.kubernetes.io/target: ingress.int.nerdbox.dev
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.middlewares: traefik-internal-only@kubernetescrd,traefik-rate-limit@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - grafana-mcp.int.nerdbox.dev
+      secretName: grafana-mcp-tls
+  rules:
+    - host: grafana-mcp.int.nerdbox.dev
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: grafana-mcp
+                port:
+                  number: 8000

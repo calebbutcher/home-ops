@@ -1,0 +1,80 @@
+---
+# The token-minter loop (see deployment.yaml). Keeps a dedicated `claude-mcp`
+# Viewer service-account token valid in /creds/token, re-minting it from the
+# durable admin credential whenever Grafana's emptyDir DB wipe invalidates it.
+#
+# Lazy by design: it only mints when the stored token fails a read probe, which
+# in practice is once per Grafana lifetime (restart/upgrade). Old tokens die with
+# the DB, so it never has to list or delete them — which keeps the script to curl
+# + POSIX sh with no jq (the curlimages/curl image has neither jq nor a package
+# manager it can use unprivileged).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-mcp-minter
+  namespace: monitoring
+data:
+  mint.sh: |
+    #!/bin/sh
+    # No `set -e`: grep/cut returning non-zero on a format surprise must not kill
+    # the long-running loop. `set -u` catches a missing required env var early.
+    set -u
+
+    GRAFANA_URL="${GRAFANA_URL:-http://kube-prometheus-stack-grafana.monitoring.svc.cluster.local}"
+    TOKEN_FILE="${TOKEN_FILE:-/creds/token}"
+    SA_NAME="${SA_NAME:-claude-mcp}"
+    INTERVAL="${INTERVAL:-60}"
+
+    log() { echo "[token-minter] $*"; }
+
+    # Does the stored token still authenticate as a Viewer? /api/search is a
+    # read any Viewer can do; 200 means the token is live.
+    token_valid() {
+      [ -s "$TOKEN_FILE" ] || return 1
+      _t=$(cat "$TOKEN_FILE")
+      _code=$(curl -sS -o /dev/null -w '%{http_code}' \
+        -H "Authorization: Bearer ${_t}" \
+        "${GRAFANA_URL}/api/search?limit=1" 2>/dev/null || echo 000)
+      [ "$_code" = "200" ]
+    }
+
+    mint() {
+      log "stored token missing/invalid; minting a fresh ${SA_NAME} token"
+      # Find the Viewer SA, create it if absent. perpage=1 so the first "id" in
+      # the response is the SA's.
+      _sa=$(curl -sS -u "${GRAFANA_ADMIN_USER}:${GRAFANA_ADMIN_PASSWORD}" \
+        "${GRAFANA_URL}/api/serviceaccounts/search?query=${SA_NAME}&perpage=1" 2>/dev/null)
+      _count=$(printf '%s' "$_sa" | grep -o '"totalCount":[0-9]*' | head -1 | cut -d: -f2)
+      if [ "${_count:-0}" = "0" ]; then
+        _sa=$(curl -sS -u "${GRAFANA_ADMIN_USER}:${GRAFANA_ADMIN_PASSWORD}" \
+          -H 'Content-Type: application/json' \
+          -d "{\"name\":\"${SA_NAME}\",\"role\":\"Viewer\",\"isDisabled\":false}" \
+          "${GRAFANA_URL}/api/serviceaccounts" 2>/dev/null)
+      fi
+      _id=$(printf '%s' "$_sa" | grep -o '"id":[0-9]*' | head -1 | cut -d: -f2)
+      if [ -z "${_id}" ]; then
+        log "could not resolve service-account id; response: ${_sa}"
+        return 1
+      fi
+      # Unique token name avoids a 409 on name reuse; the previous token is already
+      # gone (DB wipe) or harmlessly orphaned until the next wipe.
+      _resp=$(curl -sS -u "${GRAFANA_ADMIN_USER}:${GRAFANA_ADMIN_PASSWORD}" \
+        -H 'Content-Type: application/json' \
+        -d "{\"name\":\"${SA_NAME}-$(date +%s)\"}" \
+        "${GRAFANA_URL}/api/serviceaccounts/${_id}/tokens" 2>/dev/null)
+      _key=$(printf '%s' "$_resp" | grep -o '"key":"[^"]*"' | head -1 | cut -d'"' -f4)
+      if [ -z "${_key}" ]; then
+        log "no key in token response: ${_resp}"
+        return 1
+      fi
+      ( umask 077; printf '%s' "${_key}" > "${TOKEN_FILE}" )
+      log "wrote a fresh token to ${TOKEN_FILE}"
+    }
+
+    log "starting; Grafana=${GRAFANA_URL} sa=${SA_NAME} interval=${INTERVAL}s"
+    while true; do
+      if ! token_valid; then
+        mint || log "mint failed; retrying in ${INTERVAL}s"
+      fi
+      sleep "${INTERVAL}"
+    done
