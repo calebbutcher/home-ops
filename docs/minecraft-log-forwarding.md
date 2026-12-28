@@ -62,23 +62,39 @@ Most Linux distros already run rsyslog with the `imfile` module available.
    sudo systemctl restart rsyslog
    ```
 
-3. **Grant rsyslog read access to the log files (easy to miss).** rsyslog's
-   `imfile` runs as the unprivileged `syslog` user, not root. The files are
-   `-rw-rw-r--` owned by `minecraft:minecraft`, but `syslog` also needs **execute
-   (`x`) on every parent directory** to traverse to them, or `imfile` logs
-   `error accessing file ... Permission denied` and ships nothing (while `logger`/
-   `nc` tests still succeed, because they never touch the files — a misleading
-   "it works" signal). Make the dir chain traversable:
+3. **Let rsyslog read the log files (this is the part that bites).** `imfile`
+   logs `error accessing file ... Permission denied` and ships nothing — while
+   `logger`/`nc` tests still land in Loki, because they never touch the files (a
+   misleading "it works" signal). There are two independent gates:
+
+   - **AppArmor (the real blocker on Ubuntu).** `rsyslogd` runs under a
+     path-based AppArmor profile that denies reads outside its allowed paths
+     regardless of Unix permissions. Confirm with
+     `sudo journalctl -k | grep -iE 'apparmor.*DENIED.*rsyslog'` (look for
+     `operation="open" ... name="/minecraft/..."`), then grant the tree:
+
+     ```bash
+     # the stock profile includes this local override file:
+     printf '/minecraft/ r,\n/minecraft/** r,\n' | sudo tee /etc/apparmor.d/local/usr.sbin.rsyslogd
+     sudo apparmor_parser -r /etc/apparmor.d/usr.sbin.rsyslogd
+     sudo systemctl restart rsyslog
+     ```
+
+   - **Unix permissions.** `imfile` runs as the unprivileged `syslog` user, so
+     the files must be readable (they're `-rw-rw-r--`, i.e. world-readable) and
+     every parent directory must be traversable by `syslog`:
+
+     ```bash
+     sudo chmod o+x /minecraft /minecraft/cabin "/minecraft/cabin/CABIN 2.1.9" \
+                    "/minecraft/cabin/CABIN 2.1.9/logs"
+     ```
+
+   Verify both are clear after restart:
 
    ```bash
-   sudo chmod o+x /minecraft /minecraft/cabin "/minecraft/cabin/CABIN 2.1.9" \
-                  "/minecraft/cabin/CABIN 2.1.9/logs"
-   sudo systemctl restart rsyslog
-   sudo journalctl -u rsyslog -n 20 --no-pager | grep -i imfile   # expect: no errors
+   sudo journalctl -u rsyslog -n 20 --no-pager | grep -i imfile || echo "no imfile errors"
+   sudo journalctl -k --no-pager | grep -iE 'apparmor.*DENIED.*rsyslog' | tail -3
    ```
-
-   Tighter alternative (no world-traversable dirs): `sudo usermod -aG minecraft
-   syslog` + `chmod g+x` on the same chain, then restart.
 
 ## Verify
 
