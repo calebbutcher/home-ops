@@ -167,7 +167,7 @@ spec:
               address       = "0.0.0.0:1517"
               protocol      = "tcp"
               syslog_format = "rfc5424"
-              labels        = { job = "syslog", host = "minecraft", stream = "latest" }
+              labels        = { job = "syslog", host = "minecraft", stream = "latest", service_name = "minecraft" }
             }
             forward_to = [loki.process.minecraft_latest.receiver]
           }
@@ -199,7 +199,7 @@ spec:
               address       = "0.0.0.0:1518"
               protocol      = "tcp"
               syslog_format = "rfc5424"
-              labels        = { job = "syslog", host = "minecraft", stream = "debug" }
+              labels        = { job = "syslog", host = "minecraft", stream = "debug", service_name = "minecraft" }
             }
             forward_to = [loki.process.minecraft_debug.receiver]
           }
