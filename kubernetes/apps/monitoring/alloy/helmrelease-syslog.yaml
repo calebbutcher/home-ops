@@ -57,6 +57,20 @@ spec:
           port: 1516
           targetPort: 1516
           protocol: TCP
+        # Fourth + fifth listeners: the Minecraft server (modpack "CABIN"), which
+        # runs in a screen session on a VM OUTSIDE k3s and writes log files to disk,
+        # so the in-cluster pod-log Alloy never sees it. Its rsyslog imfile forwards
+        # latest.log (:1517) and the Log4j debug.log firehose (:1518) separately so
+        # debug can be rate-limited + short-retained without touching latest. Same LB
+        # IP (10.2.169.83); unrelated to the CyberArk relay's :1517, which is on .85.
+        - name: mc-latest  # port names max 15 chars
+          port: 1517
+          targetPort: 1517
+          protocol: TCP
+        - name: mc-debug
+          port: 1518
+          targetPort: 1518
+          protocol: TCP
       configMap:
         content: |-
           // Listen for RFC5424 syslog over TCP and ship to Loki. Static labels tag
@@ -143,6 +157,67 @@ spec:
               source_labels = ["__syslog_message_hostname"]
               target_label  = "host"
             }
+          }
+
+          // Minecraft latest.log (:1517) — the INFO+ console: player join/leave,
+          // chat, warnings, errors. Static labels (one host); 1y default retention
+          // (loki/helmrelease.yaml) like the other syslog feeds, it's low volume.
+          loki.source.syslog "minecraft_latest" {
+            listener {
+              address       = "0.0.0.0:1517"
+              protocol      = "tcp"
+              syslog_format = "rfc5424"
+              labels        = { job = "syslog", host = "minecraft", stream = "latest" }
+            }
+            forward_to = [loki.process.minecraft_latest.receiver]
+          }
+
+          // imfile ships one line per message, so re-join multi-line Java stack
+          // traces into one entry (a Minecraft line starts with "[HH:MM:SS]"), then
+          // promote the Log4j level — the token after the thread, e.g.
+          // "[Server thread/INFO] [modid]:" — to a bounded label. Player names/chat
+          // stay OUT of labels (cardinality); query them in LogQL, as with DNS logs.
+          loki.process "minecraft_latest" {
+            stage.multiline {
+              firstline = "^\\[\\d{2}:\\d{2}:\\d{2}\\]"
+            }
+            stage.regex {
+              expression = "\\[[^\\]]*/(?P<level>TRACE|DEBUG|INFO|WARN|ERROR|FATAL)\\]"
+            }
+            stage.labels {
+              values = { level = "" }
+            }
+            forward_to = [loki.write.default.receiver]
+          }
+
+          // Minecraft debug.log (:1518) — the Log4j firehose (every mod's DEBUG
+          // chatter + full stack traces). Kept as a SEPARATE stream so it can be
+          // rate-capped and short-retained (14d, loki/helmrelease.yaml) without
+          // touching latest. No level label — it's almost all DEBUG; kept lean.
+          loki.source.syslog "minecraft_debug" {
+            listener {
+              address       = "0.0.0.0:1518"
+              protocol      = "tcp"
+              syslog_format = "rfc5424"
+              labels        = { job = "syslog", host = "minecraft", stream = "debug" }
+            }
+            forward_to = [loki.process.minecraft_debug.receiver]
+          }
+
+          // Re-join stack traces first, THEN cap the rate and DROP the excess so a
+          // mod DEBUG storm can't eat Loki's tenant-wide 4 MB/s budget and starve
+          // other apps (the Technitium precedent above). 200/s burst 2000 is a first
+          // guess — tune once a baseline is seen. Dropped: loki_process_dropped_lines_total.
+          loki.process "minecraft_debug" {
+            stage.multiline {
+              firstline = "^\\[\\d{2}:\\d{2}:\\d{2}\\]"
+            }
+            stage.limit {
+              rate  = 200
+              burst = 2000
+              drop  = true
+            }
+            forward_to = [loki.write.default.receiver]
           }
 
           // NB: the CyberArk Vault audit feed does NOT land here. The Vault's syslog

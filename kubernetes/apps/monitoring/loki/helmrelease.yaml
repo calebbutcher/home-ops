@@ -105,6 +105,13 @@ spec:
           - selector: '{job="syslog", app="technitium"}'
             priority: 5
             period: 2160h
+          # Minecraft debug.log (the Log4j firehose) — recent-forensics only, 14d.
+          # It carries no `namespace`/`app`, so without this rule it would land in
+          # the 1y default. The paired `stream="latest"` console log carries player
+          # activity worth a year, so it is deliberately left on the default.
+          - selector: '{job="syslog", host="minecraft", stream="debug"}'
+            priority: 5
+            period: 336h
           # All container logs — the only streams with a `namespace` label.
           # ~904 MiB/day raw (~85 MiB/day compressed), 74% of it monitoring +
           # traefik. 180d => ~15 GiB.
