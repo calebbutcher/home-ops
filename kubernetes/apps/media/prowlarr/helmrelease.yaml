@@ -28,7 +28,7 @@ spec:
           app:
             image:
               repository: lscr.io/linuxserver/prowlarr
-              tag: 2.7.0.5723-ls168
+              tag: 3.2.1.5871-ls174
             env:
               PUID: "1000"
               PGID: "1000"
