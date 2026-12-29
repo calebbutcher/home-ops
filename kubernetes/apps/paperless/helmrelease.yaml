@@ -98,6 +98,9 @@ spec:
                     name: paperless-secret
                     key: PAPERLESS_SOCIALACCOUNT_PROVIDERS
             probes:
+              # paperless 3.6 derives ALLOWED_HOSTS strictly from PAPERLESS_URL
+              # (+ localhost) and rejects the pod-IP Host the kubelet sends with
+              # DisallowedHost -> HTTP 400, so every probe must send a valid Host.
               # First boot runs DB migrations + creates the bootstrap superuser,
               # so give startup a generous window.
               startup:
@@ -107,6 +110,9 @@ spec:
                   httpGet:
                     path: /accounts/login/
                     port: 8000
+                    httpHeaders:
+                      - name: Host
+                        value: localhost
                   periodSeconds: 10
                   failureThreshold: 60
               liveness:
@@ -116,6 +122,9 @@ spec:
                   httpGet:
                     path: /accounts/login/
                     port: 8000
+                    httpHeaders:
+                      - name: Host
+                        value: localhost
                   periodSeconds: 30
                   failureThreshold: 5
               readiness:
@@ -125,6 +134,9 @@ spec:
                   httpGet:
                     path: /accounts/login/
                     port: 8000
+                    httpHeaders:
+                      - name: Host
+                        value: localhost
                   periodSeconds: 15
                   failureThreshold: 3
             resources:
