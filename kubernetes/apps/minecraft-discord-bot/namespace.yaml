@@ -1,0 +1,13 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: minecraft-discord-bot
+  labels:
+    # PodSecurity baseline: blocks the container-escape primitives (privileged,
+    # host namespaces, hostPath, hostPort, unsafe capabilities). Nothing here
+    # needs any of them -- the workload is a single unprivileged Python process
+    # with one PVC and outbound SSH/RCON to the Minecraft VM, no host access --
+    # so baseline is satisfied by construction rather than by exception.
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: latest

@@ -18,6 +18,7 @@ resources:
   - backup-verify
   - technitium
   - coc-trade-bot
+  - minecraft-discord-bot
   - speedtest
   - reef-log
   - registry
