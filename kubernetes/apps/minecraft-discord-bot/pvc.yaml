@@ -1,0 +1,22 @@
+---
+# Holds the SQLite audit log (mcbot.db) plus the heartbeat file the liveness
+# probe reads. The database is only a record of who ran what -- the Minecraft
+# server owns the real whitelist and uptime -- so losing it costs history, not
+# function.
+#
+# No ReplicationSource: Longhorn's `daily-backup` RecurringJob covers the
+# `default` group, which every volume joins automatically, so this PVC is already
+# backed up nightly. RWO + SQLite's single-writer rule ⇒ strategy: Recreate on
+# the controller.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: minecraft-discord-bot-data
+  namespace: minecraft-discord-bot
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 1Gi
