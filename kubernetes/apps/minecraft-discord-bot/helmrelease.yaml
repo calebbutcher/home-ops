@@ -45,7 +45,7 @@ spec:
               # repo's build workflow. A full semver tag, which is what lets
               # Renovate bump it like any other image in the cluster.
               repository: ghcr.io/calebbutcher/minecraft-discord-bot
-              tag: "0.1.0"
+              tag: "0.1.1"
             envFrom:
               # Discord token + all SSH/RCON config and the VM address. Sealed
               # with SOPS; nothing sensitive lives in this public repo.
