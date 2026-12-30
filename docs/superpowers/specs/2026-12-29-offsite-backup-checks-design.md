@@ -80,8 +80,8 @@ The restored photos go in a new temporary folder, which the script leaves for th
 
 Setup, done once by hand:
 
-- `rclone` remotes on the Mac, one per provider, with read-only credentials. If a task uses TrueNAS
-  encryption, its remote gets an rclone `crypt` layer with the same password.
+- `rclone` `crypt` remotes on the Mac, one per provider. Both tasks use TrueNAS encryption. These
+  already exist and work. The rclone config has a password, which the script asks for once per run.
 - An Immich API key with only `asset.read`, stored in the macOS Keychain.
 - A config file outside the repo with the Immich URL, remote names and paths.
 - The provider keys and any encryption password saved in the password manager.

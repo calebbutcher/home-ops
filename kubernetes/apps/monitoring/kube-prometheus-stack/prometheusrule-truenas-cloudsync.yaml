@@ -1,0 +1,51 @@
+---
+# Offsite copies: TrueNAS Cloud Sync to Hetzner and AWS S3, once a day each.
+# The timestamps come from scripts/truenas/cloudsync-hook.sh, which the tasks run
+# as pre/post scripts. See docs/offsite-backups.md.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: truenas-cloudsync
+  namespace: monitoring
+spec:
+  groups:
+    - name: truenas-cloudsync.rules
+      rules:
+        - alert: TrueNASCloudSyncOverdue
+          expr: time() - truenas_cloudsync_last_success_timestamp{job="truenas-node"} > 36 * 3600
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Offsite sync to {{ $labels.name }} is overdue"
+            description: >-
+              The last successful sync to {{ $labels.name }} was
+              {{ $value | humanizeDuration }} ago; it should run daily. Check the
+              task's log in TrueNAS under Data Protection.
+
+        - alert: TrueNASCloudSyncMetricMissing
+          expr: |
+            absent(truenas_cloudsync_last_success_timestamp{job="truenas-node", name="hetzner"})
+            or
+            absent(truenas_cloudsync_last_success_timestamp{job="truenas-node", name="aws"})
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "No offsite sync data for {{ $labels.name }}"
+            description: >-
+              Prometheus has no success time for the {{ $labels.name }} sync, so a
+              failure would go unnoticed. Check the task's post-script and
+              node_exporter on TrueNAS.
+
+        # A calendar reminder, 14:00-15:00 UTC on the 1st. It does not know
+        # whether the test was done.
+        - alert: OffsiteRestoreTestDue
+          expr: day_of_month() == 1 and hour() == 14
+          labels:
+            severity: warning
+          annotations:
+            summary: "Monthly offsite photo restore test"
+            description: >-
+              Run scripts/offsite-restore-test.sh on the Mac and look through the
+              restored photos. This reminder clears by itself after an hour.
