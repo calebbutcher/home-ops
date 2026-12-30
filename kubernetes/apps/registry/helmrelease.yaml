@@ -53,7 +53,7 @@ spec:
           app:
             image:
               repository: ghcr.io/project-zot/zot
-              tag: v2.1.23
+              tag: v2.1.24
             # The image's default CMD is `serve /etc/zot/config.json`, which is
             # where the config ConfigMap below is mounted.
             securityContext:
