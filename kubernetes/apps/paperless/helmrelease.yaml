@@ -42,6 +42,11 @@ spec:
               USERMAP_GID: "1000"
               PAPERLESS_URL: https://paperless.int.nerdbox.dev
               PAPERLESS_CSRF_TRUSTED_ORIGINS: https://paperless.int.nerdbox.dev
+              # paperless 3.6 validates Host strictly (DisallowedHost -> 400).
+              # Combines with the PAPERLESS_URL host; list the in-cluster Service
+              # name so the blackbox-app probe (Host: paperless.paperless) passes,
+              # and localhost for the kubelet probes' Host header. No spaces.
+              PAPERLESS_ALLOWED_HOSTS: paperless.int.nerdbox.dev,paperless.paperless,localhost
               # --- Postgres (CNPG) ---
               PAPERLESS_DBENGINE: postgresql
               PAPERLESS_DBHOST: paperless-postgres-rw
