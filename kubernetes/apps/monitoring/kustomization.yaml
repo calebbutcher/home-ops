@@ -27,6 +27,7 @@ resources:
   - kube-prometheus-stack/alertmanagerconfig.yaml
   - kube-prometheus-stack/prometheusrule-truenas.yaml
   - kube-prometheus-stack/prometheusrule-truenas-zfs.yaml
+  - kube-prometheus-stack/prometheusrule-truenas-cloudsync.yaml
   - kube-prometheus-stack/prometheusrule-tailscale.yaml
   - kube-prometheus-stack/prometheusrule-proxmox.yaml
   - kube-prometheus-stack/prometheusrule-ceph.yaml

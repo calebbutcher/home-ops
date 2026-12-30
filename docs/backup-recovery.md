@@ -29,6 +29,10 @@ RustFS (S3-compatible object storage) runs on the TrueNAS at
 > every tier simultaneously. There is currently no offsite copy and no
 > append-only credential. The 2026-08-06 NAS outage demonstrated the correlated
 > failure: all 7 Postgres clusters lost a night of backups at once.
+>
+> Update: TrueNAS now copies some data to Hetzner and AWS S3 every day. See
+> [offsite-backups.md](offsite-backups.md). A tier above is only covered if its dataset is in
+> those tasks.
 
 ### Two layers protect Longhorn volumes, and they are not the same thing
 
