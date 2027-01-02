@@ -1,0 +1,101 @@
+---
+# immich-exporter: reads library contents (assets, storage, people, places,
+# jobs) from the Immich API for the "Immich Library" dashboard in
+# monitoring/immich/. Server performance metrics come from Immich itself, via
+# the ServiceMonitor in helmrelease.yaml.
+#
+# The API key belongs to an Immich admin but carries read and statistics
+# permissions only. `maintenance` is left out because it also allows turning on
+# maintenance mode, so the integrity and database backup panels stay empty.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: immich-exporter
+  namespace: immich
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: app-template
+      version: "5.2.1"
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+        namespace: flux-system
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      retries: 3
+  values:
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+    controllers:
+      immich-exporter:
+        replicas: 1
+        strategy: Recreate
+        containers:
+          app:
+            image:
+              repository: ghcr.io/moond4rk/immich-exporter
+              tag: 1.6.0@sha256:ba044d716b101958846a12452b5923430035af8172e8c5766c12500f9dbb7918
+            env:
+              IMMICH_BASE_URL: http://immich-server.immich.svc.cluster.local:2283/api
+              IMMICH_API_TOKEN:
+                valueFrom:
+                  secretKeyRef:
+                    name: immich-exporter-secret
+                    key: token
+            probes:
+              liveness: &probe
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: 8000
+                  periodSeconds: 30
+                  failureThreshold: 3
+              readiness: *probe
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
+            resources:
+              requests:
+                cpu: 10m
+                memory: 32Mi
+              limits:
+                memory: 128Mi
+    service:
+      app:
+        controller: immich-exporter
+        ports:
+          metrics:
+            port: 8000
+    serviceMonitor:
+      app:
+        serviceName: immich-exporter
+        endpoints:
+          - port: metrics
+            path: /metrics
+            interval: 1m
+            scrapeTimeout: 30s
+            # Keep the series the same across pod restarts.
+            relabelings:
+              - action: replace
+                targetLabel: instance
+                replacement: immich-exporter
+            metricRelabelings:
+              - action: labeldrop
+                regex: pod

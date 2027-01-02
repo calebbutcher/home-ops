@@ -15,5 +15,7 @@ resources:
   - pvc.yaml
   - redis.yaml
   - helmrelease.yaml
+  - exporter-secret.sops.yaml
+  - exporter.yaml
   - ingress.yaml
   - networkpolicy.yaml

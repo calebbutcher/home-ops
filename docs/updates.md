@@ -9,6 +9,7 @@ for you to merge it.
 | Stateless apps: HelmRelease chart/images under `kubernetes/apps` | minor, patch, digest, once the release is ≥ 3 days old | tier 1 |
 | DB-backed apps: immich, paperless, gitea, n8n, tandoor, uptime-kuma, tracearr | **patch only** | DB-backed apps |
 | authentik, technitium, bambustudio, monitoring platform (kube-prometheus-stack, loki, thanos, alloy, blackbox) | never | never automerge these apps |
+| immich-exporter (third-party code holding an Immich API key) | never | immich-exporter |
 | Home Assistant monthly releases (`YYYY.M`) | never (its patches do) | Home Assistant |
 | Datastore images (redis, mariadb, postgres, ...), floating-tag digests, `app-template`, 0.x minors, majors | never | individual rules |
 | Everything outside `kubernetes/apps`: infrastructure, **k3s / SUC Plans**, Flux, kube-vip, CI pins, ansible; raw manifests anywhere | never | doesn't match tier 1 |
