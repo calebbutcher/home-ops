@@ -68,6 +68,7 @@ resources:
   - exportarr/dashboard.yaml
   - qbittorrent/dashboard.yaml
   - immich/dashboard.yaml
+  - immich/dashboard-performance.yaml
   - crowdsec/dashboard.yaml
   - crowdsec/dashboard-insight.yaml
   - crowdsec/dashboard-details.yaml
