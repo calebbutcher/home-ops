@@ -145,6 +145,12 @@
       "labels": ["renovate"]
     },
     {
+      "description": "immich-exporter is third-party code from a small project and holds an Immich admin API key, so every update is reviewed by hand.",
+      "matchPackageNames": ["ghcr.io/moond4rk/immich-exporter"],
+      "automerge": false,
+      "labels": ["renovate"]
+    },
+    {
       "description": "app-template is a shared library chart: one bump re-renders ~27 releases at once (including the DB apps and technitium), and its majors have changed immutable selectors before. Kept manual until rollout-revert has a track record.",
       "matchPackageNames": ["app-template"],
       "automerge": false,
